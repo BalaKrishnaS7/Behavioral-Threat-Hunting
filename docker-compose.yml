@@ -1,115 +1,118 @@
 services:
   demo-webapp:
-    profiles: ["demo", "full"]
     build:
       context: ./apps/demo-webapp
       dockerfile: Dockerfile
-    container_name: demo-webapp
     ports:
-      - "8088:80"
+    - 127.0.0.1:8088:80
     volumes:
-      - nginx_logs:/var/log/nginx
+    - nginx_logs:/var/log/nginx
     restart: unless-stopped
-
   log-generator:
-    profiles: ["demo", "full"]
+    profiles:
+    - demo
+    - full
     build:
       context: ./apps/log-generator
       dockerfile: Dockerfile
     container_name: log-generator
     environment:
       TARGET_URL: http://demo-webapp
-      INTERVAL_SEC: "0.8"
+      INTERVAL_SEC: '0.8'
     depends_on:
-      - demo-webapp
+    - demo-webapp
     restart: unless-stopped
-
   sentinel:
-    profiles: ["engine", "core", "portal", "full"]
     build:
       context: ./log-sentinel
       dockerfile: Dockerfile
-    container_name: log-sentinel-engine
+    user: "${SENTINEL_UID:-1000}:${SENTINEL_GID:-1000}"
     working_dir: /app
-    command: ["python", "sentinel.py"]
+    command:
+    - python
+    - sentinel.py
+    environment:
+      LOG_FILE: ${SENTINEL_INPUT:-/var/log/nginx/access.log}
+      SENTINEL_CHECKPOINT: /app/data/input-position.json
+      SENTINEL_METRICS_HOST: 0.0.0.0
     volumes:
-      - ./log-sentinel:/app
+    - nginx_logs:/var/log/nginx:ro
+    - ./log-sentinel/config.yaml:/app/config.yaml:ro
+    - ./log-sentinel/rules:/app/rules:ro
+    - ./log-sentinel/data:/app/data
     restart: unless-stopped
-
   dashboard:
-    profiles: ["dashboard", "core", "portal", "full"]
+    profiles:
+    - dashboard
+    - portal
     build:
       context: ./log-sentinel
       dockerfile: Dockerfile
     container_name: log-sentinel-dashboard
     working_dir: /app
-    command: ["python", "Dashboard-server.py"]
+    command:
+    - python
+    - Dashboard-server.py
     ports:
-      - "8888:8888"
+    - 127.0.0.1:8888:8888
     volumes:
-      - ./log-sentinel:/app
+    - ./log-sentinel:/app
     restart: unless-stopped
-
   simulator:
-    profiles: ["simulator", "full"]
+    profiles:
+    - simulator
     build:
       context: ./log-sentinel
       dockerfile: Dockerfile
     container_name: log-sentinel-simulator
     working_dir: /app
-    command: ["python", "demo_simulator.py"]
+    command:
+    - python
+    - demo_simulator.py
     volumes:
-      - ./log-sentinel:/app
-    restart: "no"
-
+    - ./log-sentinel:/app
+    restart: 'no'
   postgres:
-    profiles: ["portal", "full"]
+    profiles:
+    - portal
     image: postgres:16-alpine
     container_name: portal-postgres
     environment:
       POSTGRES_DB: portaldb
       POSTGRES_USER: portal
-      POSTGRES_PASSWORD: portal
-    ports:
-      - "5432:5432"
+      POSTGRES_PASSWORD: ${PORTAL_DB_PASSWORD:-}
     volumes:
-      - portal_postgres_data:/var/lib/postgresql/data
+    - portal_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U portal -d portaldb"]
+      test:
+      - CMD-SHELL
+      - pg_isready -U portal -d portaldb
       interval: 5s
       timeout: 5s
       retries: 20
     restart: unless-stopped
-
-  redis:
-    profiles: ["portal", "full"]
-    image: redis:7-alpine
-    container_name: portal-redis
-    ports:
-      - "6379:6379"
-    restart: unless-stopped
-
   portal-api:
-    profiles: ["portal", "full"]
+    profiles:
+    - portal
     build:
       context: ./apps/portal-api
       dockerfile: Dockerfile
     container_name: portal-api
     environment:
-      DATABASE_URL: postgresql+psycopg://portal:portal@postgres:5432/portaldb
+      POSTGRES_PASSWORD: ${PORTAL_DB_PASSWORD:-}
       SENTINEL_API_URL: http://dashboard:8888
       GRAFANA_BASE_URL: http://grafana:3000
     ports:
-      - "8080:8080"
+    - 127.0.0.1:8080:8080
     depends_on:
       postgres:
         condition: service_healthy
       dashboard:
         condition: service_started
     restart: unless-stopped
-
   portal-ui:
-    profiles: ["portal", "full"]
+    profiles:
+    - portal
     build:
       context: ./apps/portal-ui
       dockerfile: Dockerfile
@@ -118,56 +121,81 @@ services:
       NEXT_PUBLIC_PORTAL_API_URL: http://localhost:8080
       NEXT_PUBLIC_GRAFANA_URL: http://localhost:3000
     ports:
-      - "3001:3001"
+    - 127.0.0.1:3001:3001
     depends_on:
-      - portal-api
+    - portal-api
     restart: unless-stopped
-
   prometheus:
-    profiles: ["observability", "full"]
     image: prom/prometheus:v2.54.1
-    container_name: prometheus
-    ports:
-      - "9090:9090"
     volumes:
-      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    - prom_data:/prometheus
     command:
-      - "--config.file=/etc/prometheus/prometheus.yml"
+    - --config.file=/etc/prometheus/prometheus.yml
     restart: unless-stopped
-
   grafana:
-    profiles: ["observability", "full"]
     image: grafana/grafana:11.2.0
-    container_name: grafana
     ports:
-      - "3000:3000"
+    - 127.0.0.1:3000:3000
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_USERS_DEFAULT_THEME: dark
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/primary-overview.json
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
-      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GRAFANA_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+    - |
+      export GF_SECURITY_ADMIN_PASSWORD="$${GRAFANA_ADMIN_PASSWORD:-$$(head -c 32 /dev/urandom | base64)}"
+      exec /run.sh
     volumes:
-      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    - grafana_data:/var/lib/grafana
+    - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+    - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
-      - prometheus
+    - prometheus
     restart: unless-stopped
-
   homarr:
-    profiles: ["homarr", "full"]
+    profiles:
+    - homarr
     image: ghcr.io/homarr-labs/homarr:latest
     container_name: homarr
     ports:
-      - "7575:7575"
+    - 127.0.0.1:7575:7575
     environment:
       TZ: Asia/Kolkata
-      SECRET_ENCRYPTION_KEY: c1626f4ebb174158ce79839cfe59fdc8bbcacc66d6b74471da28fa20bfe8f47a
+      SECRET_ENCRYPTION_KEY: ${HOMARR_ENCRYPTION_KEY:-}
     volumes:
-      - homarr_appdata:/appdata
+    - homarr_appdata:/appdata
     restart: unless-stopped
-
+  loki:
+    image: grafana/loki:3.1.1
+    command:
+    - -config.file=/etc/loki/config.yml
+    volumes:
+    - ./infra/loki/config.yml:/etc/loki/config.yml:ro
+    - loki_data:/loki
+    restart: unless-stopped
+  alloy:
+    image: grafana/alloy:v1.8.3
+    command:
+    - run
+    - --server.http.listen-addr=0.0.0.0:12345
+    - --storage.path=/var/lib/alloy
+    - /etc/alloy/config.alloy
+    volumes:
+    - ./infra/alloy/config.alloy:/etc/alloy/config.alloy:ro
+    - nginx_logs:/var/log/nginx:ro
+    - ./log-sentinel/data:/var/log/sentinel:ro
+    - alloy_data:/var/lib/alloy
+    depends_on:
+    - loki
+    restart: unless-stopped
 volumes:
-  nginx_logs:
-  portal_postgres_data:
-  homarr_appdata:
+  nginx_logs: null
+  portal_postgres_data: null
+  homarr_appdata: null
+  prom_data: {}
+  grafana_data: {}
+  loki_data: {}
+  alloy_data: {}

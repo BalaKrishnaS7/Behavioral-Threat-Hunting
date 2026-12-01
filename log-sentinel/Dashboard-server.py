@@ -9,7 +9,7 @@ import os
 import re
 import threading
 import time
-from datetime import datetime
+from sentinel_core.incidents import build_incidents
 from collections import defaultdict
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from typing import Optional
@@ -21,7 +21,6 @@ from urllib.error import URLError, HTTPError
 ALERTS_LOG = 'data/alerts.log'
 HOST = os.getenv('DASHBOARD_HOST', '0.0.0.0')
 PORT = int(os.getenv('DASHBOARD_PORT', '8888'))
-INCIDENT_WINDOW_MINUTES = 10
 PROMETHEUS_BASE_URL = os.getenv('PROMETHEUS_BASE_URL', 'http://localhost:9090')
 GRAFANA_BASE_URL = os.getenv('GRAFANA_BASE_URL', 'http://localhost:3000')
 
@@ -125,101 +124,6 @@ def parse_alerts():
         _alerts_cache = alerts
         _alerts_cache_key = cache_key
         return list(alerts)
-
-
-def parse_alert_time(alert):
-    """Convert alert time field to datetime"""
-    try:
-        return datetime.strptime(alert.get('time', ''), '%Y-%m-%d %H:%M:%S')
-    except (TypeError, ValueError):
-        return None
-
-
-def build_incidents(alerts, window_minutes=INCIDENT_WINDOW_MINUTES):
-    """Correlate alerts into incidents by IP and time window"""
-    if not alerts:
-        return []
-
-    alerts_with_time = []
-    for alert in alerts:
-        alert_time = parse_alert_time(alert)
-        if alert_time:
-            alerts_with_time.append((alert_time, alert))
-
-    if not alerts_with_time:
-        return []
-
-    grouped_by_ip = defaultdict(list)
-    for alert_time, alert in alerts_with_time:
-        ip = alert.get('ip', 'unknown')
-        grouped_by_ip[ip].append((alert_time, alert))
-
-    incidents = []
-    window_seconds = window_minutes * 60
-
-    for ip, entries in grouped_by_ip.items():
-        entries.sort(key=lambda item: item[0])
-
-        current = None
-        incident_index = 0
-
-        for alert_time, alert in entries:
-            if current is None:
-                incident_index += 1
-                current = {
-                    'id': f"INC-{ip}-{incident_index}",
-                    'ip': ip,
-                    'start': alert_time,
-                    'end': alert_time,
-                    'alerts': [alert]
-                }
-                continue
-
-            gap = (alert_time - current['end']).total_seconds()
-            if gap <= window_seconds:
-                current['alerts'].append(alert)
-                current['end'] = alert_time
-            else:
-                incidents.append(current)
-                incident_index += 1
-                current = {
-                    'id': f"INC-{ip}-{incident_index}",
-                    'ip': ip,
-                    'start': alert_time,
-                    'end': alert_time,
-                    'alerts': [alert]
-                }
-
-        if current is not None:
-            incidents.append(current)
-
-    formatted = []
-    for incident in incidents:
-        incident_alerts = incident['alerts']
-        types = sorted({a.get('type', 'Unknown') for a in incident_alerts})
-        severities = [a.get('severity', 'WARNING') for a in incident_alerts]
-        max_score = max((a.get('score', 0) for a in incident_alerts), default=0)
-        reasons = []
-        for alert in incident_alerts:
-            reasons.extend(alert.get('reasons', []))
-
-        severity = 'CRITICAL' if 'CRITICAL' in severities else 'WARNING'
-        unique_reasons = list(dict.fromkeys(reasons))[:4]
-
-        formatted.append({
-            'id': incident['id'],
-            'ip': incident['ip'],
-            'start': incident['start'].strftime('%Y-%m-%d %H:%M:%S'),
-            'end': incident['end'].strftime('%Y-%m-%d %H:%M:%S'),
-            'alert_count': len(incident_alerts),
-            'types': types,
-            'severity': severity,
-            'max_score': max_score,
-            'reasons': unique_reasons
-        })
-
-    formatted.sort(key=lambda item: item['end'], reverse=True)
-    return formatted
 
 
 def build_stats(alerts, incidents=None):
@@ -366,29 +270,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 pass
 
     def serve_dashboard(self):
-        dashboard_path = os.path.join(os.path.dirname(__file__), 'dashboard.html')
-        try:
-            with open(dashboard_path, 'rb') as f:
-                content = f.read()
-        except FileNotFoundError:
-            self.send_response(404)
-            self.send_header('Content-Type', 'text/plain')
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.end_headers()
-            try:
-                self.wfile.write(b'dashboard.html not found. Make sure it is in the same directory as Dashboard-server.py.')
-            except (BrokenPipeError, ConnectionResetError):
-                pass
-            return
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/html')
-        self.send_header('Content-Length', str(len(content)))
-        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_response(302)
+        self.send_header('Location', GRAFANA_BASE_URL.rstrip('/') + '/d/primary-security-overview')
         self.end_headers()
-        try:
-            self.wfile.write(content)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
 
     def _send_json(self, payload: str):
         """Helper: send a JSON response with correct headers."""

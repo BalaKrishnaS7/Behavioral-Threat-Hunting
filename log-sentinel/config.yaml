@@ -5,7 +5,12 @@ log_file: data/test_access.log
 
 # Alert output
 alert_log: data/alerts.log
+json_alert_log: data/alerts.jsonl
 console_output: true
+
+# The local CLI binds loopback. Compose exposes this only on its internal network.
+metrics_host: 127.0.0.1
+metrics_port: 9108
 
 # Detection settings
 enable_sqli_detection: true

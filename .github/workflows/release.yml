@@ -31,7 +31,7 @@ jobs:
 
       - name: Validate version format
         run: |
-          VERSION="${{ steps.version.outputs.VERSION }}"
+          VERSION="$GITHUB_REF_NAME"
           if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Invalid tag format: $VERSION"
             echo "Expected: vX.Y.Z"
@@ -41,10 +41,10 @@ jobs:
       # 3. Build release packages
       - name: Build release zips
         run: |
-          VERSION=${{ steps.version.outputs.VERSION }}
+          VERSION="$GITHUB_REF_NAME"
 
-          zip -r "sentinel-core-only-${VERSION}.zip"     log-sentinel/
-          zip -r "sentinel-full-bundle-${VERSION}.zip"   log-sentinel/ apps/ infra/ docker-compose.yml run-stack.ps1 run-stack.bat run-stack.sh README.md
+          zip -r "sentinel-core-only-${VERSION}.zip" LICENSE log-sentinel/
+          zip -r "sentinel-full-bundle-${VERSION}.zip" LICENSE docs/ log-sentinel/ apps/ infra/ docker-compose.yml run-stack.ps1 run-stack.bat run-stack.sh README.md
 
           echo "Built packages:"
           ls -lh *.zip
@@ -58,7 +58,7 @@ jobs:
           body: |
             ## Behavioral Threat Hunting ${{ steps.version.outputs.VERSION }}
 
-            Real-time web attack detection with integrated Portal UI/API customization workflow.
+            Real-time web attack detection with a provisioned Grafana SOC dashboard.
 
             ---
 
@@ -67,7 +67,7 @@ jobs:
             | Package | Contents | Who it's for |
             |---|---|---|
             | `sentinel-core-only-${{ steps.version.outputs.VERSION }}.zip` | Log Sentinel only | Just want the detector |
-            | `sentinel-full-bundle-${{ steps.version.outputs.VERSION }}.zip` | Core + Portal + Observability configs | Fresh install |
+            | `sentinel-full-bundle-${{ steps.version.outputs.VERSION }}.zip` | Core + Grafana SOC stack | Fresh install |
 
             ---
 
@@ -78,13 +78,12 @@ jobs:
             cd log-sentinel/
             pip install -r requirements.txt
             python sentinel.py
-            python Dashboard-server.py
             ```
 
             **Full integrated stack:**
             ```bash
-            docker compose --profile full up --build
-            # Open Portal UI: http://localhost:3001
+            docker compose up --build -d
+            # Open Grafana: http://127.0.0.1:3000
             ```
 
             ---

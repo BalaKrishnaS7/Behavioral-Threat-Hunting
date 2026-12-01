@@ -9,3 +9,5 @@ venv/
 .git
 .github
 evaluation/
+data/*
+!data/.gitkeep

@@ -1,313 +1,88 @@
-# Behavioral Threat Hunting - Log Sentinel
+# Log Sentinel — Behavioral Threat Hunting
 
-Log Sentinel is a lightweight, real-time log monitor for Nginx-style access logs. It detects common web attacks using pattern rules, rate limiting, and 404 spam heuristics, and can optionally serve a live dashboard for alerts and stats.
+Log Sentinel follows a request from an Nginx access log to a scored alert in Grafana. An analyst can inspect the matching rule or behavioral reason, see other alerts from the same source, and return to the original request. The default deployment is a six-service local security operations center (SOC) demo.
 
-## Features
-- Detects SQL injection, XSS, path traversal, and command injection
-- Flags known scanner User-Agents
-- Rate limit and 404 spam detection per IP
-- Console alerts and file-based alert logging
-- Optional dashboard with API endpoints
-- Robust parsing for common Nginx log variants
-- Duplicate alert suppression to reduce noisy repeated alerts
-- Dynamic risk scoring (0-100) with score-based severity
-- Behavioral anomaly detection (new endpoint, new user-agent, request spike)
-- Explainable alerts with machine-readable reason codes
-- Incident correlation (group related alerts into campaign-like incidents)
+## Architecture and technology stack
 
-## Release Highlights (Feb 2026)
-- Hardened detection pipeline with config validation, path normalization, deduplication, and score-based severity.
-- Added behavioral anomaly intelligence with explainable reason codes in every enriched alert.
-- Added incident correlation (`/api/incidents`) and dashboard incident panel for faster analyst triage.
-- Added reproducible evaluation harness for academic metrics (precision, recall, F1, latency, throughput, memory).
-- Added Dockerized one-command demo stack (`sentinel`, `dashboard`, `simulator`).
-- Added open-source maturity assets: CI workflow, LICENSE, contribution templates, code of conduct, and security policy.
-
-## Release Highlights (Mar 2026)
-- Improved dashboard reliability under concurrent requests by moving to a threaded HTTP server.
-- Added thread-safe alert parsing cache in dashboard API to avoid race conditions and stale reads.
-- Integrated teammate-style Portal stack (FastAPI + Next.js + Postgres) for customizable dashboard workflows.
-- Added automated GitHub Release workflow triggered by version tags (`vX.Y.Z`) to publish core and full downloadable bundles.
-- Added Windows release helper script (`build-release.bat`) with safeguards (version validation, dirty-tree warning, duplicate tag checks).
-
-## Project Structure
-- .github/: CI and contribution templates
-  - workflows/release.yml: Tag-triggered build and release pipeline
-- docs/: architecture and demo docs
-- log-sentinel/
-  - sentinel.py: Log monitor and detection engine
-  - config.yaml: Runtime settings
-  - Dashboard-server.py: Dashboard HTTP server
-  - dashboard.html: Dashboard UI
-  - demo_simulator.py: Docker demo traffic generator
-  - rules/: Pattern files for detection
-  - evaluation/: Benchmark dataset and metrics scripts
-  - data/: Runtime log files (git-ignored)
-  - test.sh: Log attack simulator (bash)
-- apps/
-  - portal-api/: FastAPI service for dashboard registry, layout persistence, and summary APIs
-  - portal-ui/: Next.js analyst UI with embedded dashboard workspace
-- infra/
-  - grafana/, prometheus/, loki/, promtail/: observability stack configs (compose optional profiles)
-- build-release.bat: Windows helper to create and push release tags safely
-- PHASED_IMPROVEMENT_PLAN.md: Final-year implementation roadmap
-
-## Requirements
-- Python 3.8+ (core engine and dashboard)
-- Node.js 20+ and npm (Portal UI local development)
-- Docker Desktop (recommended for full integrated stack)
-- Python dependency files:
-  - `log-sentinel/requirements.txt` (currently `PyYAML>=6.0,<7.0`)
-  - `apps/portal-api/requirements.txt`
-
-## Setup
-1) Create a virtual environment (optional) and install dependencies:
-
-```bash
-pip install -r log-sentinel/requirements.txt
-pip install -r apps/portal-api/requirements.txt
+```mermaid
+flowchart LR
+    N[Nginx access log] --> S[Python Sentinel]
+    N --> A[Grafana Alloy]
+    S --> J[JSON alert file]
+    J --> A
+    A --> L[Loki]
+    P[Prometheus] -->|scrapes metrics| S
+    G[Grafana] -->|queries logs| L
+    G -->|queries metrics| P
 ```
 
-2) (Optional, for local Portal UI development) install UI dependencies:
+| Component | Responsibility |
+| --- | --- |
+| Nginx | Serves the demo site and records actual HTTP requests on a shared volume. |
+| Python and PyYAML | Read the log, load configuration and rules, track per-IP behavior, score findings and assign incident IDs. |
+| Grafana Alloy and Loki | Alloy tails the access and alert files, preserves their timestamps and ships them to Loki for search. IPs, paths and incident IDs remain fields. |
+| Prometheus | Scrapes the engine at `sentinel:9108/metrics` and records service scrape health. |
+| Grafana | Provisions both data sources and a dark SOC dashboard. The time picker selects the investigation window. Severity filters apply to alert evidence. |
+| Docker Compose and GitHub Actions | Compose runs the services locally. CI defines unit, regression, integration and browser checks. |
 
-```bash
-cd apps/portal-ui
-npm install
-cd ../..
+## Features and detection methodology
+
+```mermaid
+flowchart LR
+    R[Complete log line] --> P[Parse and normalize]
+    P --> S[Signature rules]
+    P --> B[Per-IP behavior]
+    S --> E[Score and explain]
+    B --> E
+    E --> F[Severity and duplicate filters]
+    F --> I[Assign incident and write alert]
 ```
 
-3) Update the log path and settings in log-sentinel/config.yaml if needed.
+- **Signatures** match case-insensitive patterns for SQL injection, cross-site scripting, path traversal, command injection and scanner user agents. A request can trigger several categories. A match identifies suspicious evidence and does not establish that a request succeeded.
+- **Behavioral checks** track new paths, new user agents, bursts and repeated 404s. With the shipped settings, the 61st request in 60 seconds crosses the rate threshold. A new endpoint becomes noteworthy after 15 prior requests from the same IP. [Configuration](log-sentinel/config.yaml)
+- **Scoring and correlation** preserve the reason behind each alert. Scores at or above 80 are critical. Emitted alerts from one IP share an incident while successive gaps stay within ten minutes. The engine writes searchable JSON lines and a compatibility text log.
+- **The 13 dashboard panels** cover monitored requests, threats, critical alerts, attack distribution, timeline, suspicious IPs, correlated incidents, live logs, scores and reasons, detection latency, CPU, resident memory and service health. Request counts come from Nginx logs. Latency measures parsing and detection in Python.
 
-## Run the Sentinel
-From the log-sentinel directory:
+## Installation and demo
 
-```bash
-python sentinel.py
+Use this refactored checkout, Docker with the Compose plugin, and Python 3 for the host-side demo script. Python 3.11 is the CI version. Run from the repository root. On Linux, if the data directory is owned by your account and its UID or GID differs from 1000, first run `export SENTINEL_UID=$(id -u) SENTINEL_GID=$(id -g)`.
+
+```sh
+docker compose up --build -d
+python log-sentinel/tests/soc_smoke.py
 ```
 
-The sentinel tails the configured log file and writes alerts to `log-sentinel/data/alerts.log`.
+1. Open [Security Operations](http://127.0.0.1:3000/d/primary-security-overview) and select **Last 5 minutes**. The script sends identifiable, controlled HTTP requests to the local demo site.
+2. Select **WARNING** and inspect the scanner alert. Switch to **CRITICAL** and read the SQL signature reason. Return to **All** to see how the source IP ties the evidence together.
+3. In Grafana Explore, select Loki and search the same demo marker in `{job="nginx"}` and `{job="sentinel"}`. If the dashboard looks empty, check the time window, then run `docker compose ps` and `docker compose logs --tail 30 sentinel alloy loki`.
+4. Stop with `docker compose down`. Named volumes retain service data. Engine output and its input checkpoint reside in `log-sentinel/data/`.
 
-## Run the Dashboard
-In a separate terminal, from log-sentinel:
+Only Nginx (8088) and Grafana (3000) publish host ports in the default stack, both on loopback. Local viewing requires no login. Set `GRAFANA_ADMIN_PASSWORD` before the first startup if you need a known administrator password. The optional `demo` profile adds continuous traffic. Portal and Homarr profiles preserve legacy layouts and bookmarks for migration. They require installation-specific credentials.
 
-```bash
-python Dashboard-server.py
+## Verification and results
+
+For engine development, activate a Python virtual environment, then run:
+
+```sh
+python -m pip install -r log-sentinel/requirements.txt
+python -m unittest discover -s log-sentinel/tests -v
+python log-sentinel/tests/compose_smoke.py
+python log-sentinel/tests/compare_baseline.py
 ```
 
-Then open http://localhost:8888 in a browser.
+The final technical review recorded 12 passing Linux unit tests. Windows passed 11 and skipped the open-file rename test. The Docker integration test recovered a request made while Sentinel was stopped. Live tests verified both severity filters and all 13 panel queries. A separate Edge test confirmed the panel titles, category names, incident IDs and visible risk evidence.
 
-## Run Portal UI/API (Recommended)
-From repository root (Docker):
+The baseline comparison requires Git history containing `9389ae3`. All 280 seeded records matched the original detector in parsed fields, alert contents and emission decisions. With 86 true positives, 120 true negatives, zero false positives and 74 false negatives, precision was 100%, recall 53.75% and F1 0.6992. These are synthetic evaluation results. [Evaluation harness](log-sentinel/evaluation/README.md)
 
-```bash
-docker compose --profile portal up --build
-```
+## Limitations
 
-Then open:
-- Portal UI: `http://localhost:3001`
-- Portal API: `http://localhost:8080`
+- Some synthetic attack fixtures contain spaces inside the request target and fail parsing before any rule runs. A representative, separately versioned dataset would improve evaluation.
+- Detection uses processing-time windows and per-IP identity. Fast replay, shared proxies, client changes and restarts can affect behavioral alerts. Evicted sources must relearn their history.
+- A crash between writing an alert and saving the input offset can cause replay. Local logs need rotation. Incident numbering retains state for each source that has emitted alerts.
+- The stack supports investigation. Blocking, production identity management and a full incident-response workflow are outside the current implementation.
 
-Portal API is already integrated with Log Sentinel dashboard APIs.
+## Attribution and further reading
 
-## Download the Right Release Bundle
-Current release automation in this repository focuses on the Log Sentinel core bundle.
-For the new Portal-based customization workflow, use source checkout from this repository and run with Docker Compose profiles (`portal`, `observability`, or `full`).
+This refactor builds on the **BalaKrishnaS7/Behavioral-Threat-Hunting** repository recorded as this checkout’s Git origin. The preserved MIT license credits **Copyright (c) 2026 Bala Krishna S**. Retain the copyright and permission notice when redistributing the software. [Source repository](https://github.com/BalaKrishnaS7/Behavioral-Threat-Hunting) · [MIT license](LICENSE)
 
-## Create a New Release (Maintainers)
-From repository root on a clean branch:
-
-```bat
-build-release.bat 1.2.3
-```
-
-What this does:
-- Normalizes the version to `v1.2.3`
-- Warns if there are uncommitted changes
-- Prevents duplicate local or remote tags
-- Pushes the tag so GitHub Actions builds and publishes release bundles
-
-## One-Command Docker Demo
-Quick Start Matrix:
-
-| OS / Shell | Start Full Stack | Logs | Stop |
-|---|---|---|---|
-| Windows PowerShell | `./run-stack.ps1 -Profile full -Action up` | `./run-stack.ps1 -Profile full -Action logs` | `./run-stack.ps1 -Profile full -Action down` |
-| Windows CMD | `run-stack.bat full up` | `run-stack.bat full logs` | `run-stack.bat full down` |
-| Linux/macOS | `./run-stack.sh full up` | `./run-stack.sh full logs` | `./run-stack.sh full down` |
-
-Demo-only profile (web target + traffic generator):
-
-| OS / Shell | Start Demo | Logs | Stop |
-|---|---|---|---|
-| Windows PowerShell | `./run-stack.ps1 -Profile demo -Action up` | `./run-stack.ps1 -Profile demo -Action logs` | `./run-stack.ps1 -Profile demo -Action down` |
-| Windows CMD | `run-stack.bat demo up` | `run-stack.bat demo logs` | `run-stack.bat demo down` |
-| Linux/macOS | `./run-stack.sh demo up` | `./run-stack.sh demo logs` | `./run-stack.sh demo down` |
-
-From the repository root:
-
-```bash
-docker compose --profile full up --build
-```
-
-Or use one command launcher scripts:
-
-PowerShell:
-
-```powershell
-./run-stack.ps1 -Profile full -Action up
-```
-
-CMD:
-
-```bat
-run-stack.bat full up
-```
-
-Linux/macOS:
-
-```bash
-chmod +x ./run-stack.sh
-./run-stack.sh full up
-```
-
-Run components separately (isolated profiles):
-
-```powershell
-./run-stack.ps1 -Profile core -Action up       # sentinel + dashboard
-./run-stack.ps1 -Profile engine -Action up     # sentinel only
-./run-stack.ps1 -Profile dashboard -Action up  # dashboard only
-./run-stack.ps1 -Profile simulator -Action up  # simulator only
-./run-stack.ps1 -Profile demo -Action up       # demo-webapp + log-generator
-./run-stack.ps1 -Profile portal -Action up     # postgres + redis + portal-api + portal-ui
-./run-stack.ps1 -Profile observability -Action up  # prometheus + grafana
-./run-stack.ps1 -Profile homarr -Action up     # Homarr launcher dashboard
-```
-
-Linux/macOS profile examples:
-
-```bash
-./run-stack.sh core up
-./run-stack.sh engine up
-./run-stack.sh dashboard up
-./run-stack.sh simulator up
-./run-stack.sh demo up
-./run-stack.sh portal up
-./run-stack.sh observability up
-./run-stack.sh homarr up
-```
-
-Show launcher help:
-
-```powershell
-./run-stack.ps1 -Help
-```
-
-```bat
-run-stack.bat help
-```
-
-```bash
-./run-stack.sh --help
-```
-
-This allows one component group to fail without stopping other independently-run groups.
-
-This starts:
-- `demo-webapp` (Nginx target app on `http://localhost:8088`)
-- `log-generator` (continuous mixed benign/attack traffic for demos)
-- `sentinel` (detection engine)
-- `dashboard` (UI/API on `http://localhost:8888`)
-- `simulator` (scripted attack traffic generator for demo)
-- `postgres`, `redis`, `portal-api`, `portal-ui` (customizable dashboard workflow)
-- `prometheus`, `grafana` (observability profile)
-- `homarr` (service launcher and quick navigation at `http://localhost:7575`)
-
-Stop with:
-
-```bash
-docker compose down
-```
-
-or with launchers:
-
-```powershell
-./run-stack.ps1 -Profile full -Action down
-```
-
-```bash
-./run-stack.sh full down
-```
-
-## Simulate Attacks
-The test script appends sample attack lines to the configured log.
-
-```bash
-bash test.sh
-```
-
-Note: On Windows, run this in Git Bash or WSL.
-
-## Configuration
-Key settings in log-sentinel/config.yaml:
-- log_file: Path to access log to monitor
-- alert_log: Output file for alerts
-- enable_*_detection: Toggle detectors
-- rate_limit_*: Rate limit settings
-- enable_404_detection / max_404_per_minute
-- whitelist_ips: Comma-separated IPs to skip
-- dedup_enabled / dedup_window_seconds: Suppress duplicate alerts in a time window
-- max_path_length: Limit very long path output in console
-- enable_behavioral_detection: Enable anomaly detection on request behavior
-- behavior_*: Tune baseline history thresholds and spike multiplier
-
-## Rules
-Detection patterns live in log-sentinel/rules/:
-- sqli_patterns.txt
-- xss_patterns.txt
-- traversal_patterns.txt
-- cmdi_patterns.txt
-- scanner_patterns.txt
-
-Patterns are treated as case-insensitive regular expressions.
-
-## Output
-Alerts are written to `log-sentinel/data/alerts.log` and optionally printed to the console. The dashboard reads that file and exposes:
-- GET /api/alerts (last 100 alerts)
-- GET /api/stats (summary stats)
-- GET /api/incidents (correlated incidents by IP and time window)
-
-Portal API consumes these endpoints and normalizes them for Portal UI summaries and dashboard workflows.
-
-## Notes
-- The Nginx log regex expects the default combined log format.
-- alert levels are labeled INFO/WARNING/CRITICAL but the minimum level filter is not enforced in code yet.
-
-## Final-Year Track
-- The project now includes Phase 0 and Phase 1 hardening improvements in code.
-- See PHASED_IMPROVEMENT_PLAN.md for the full multi-phase roadmap through behavioral analytics, OSS maturity, and evaluation.
-
-## Evaluation (Final-Year Metrics)
-Run the built-in benchmark harness to generate measurable results:
-
-```bash
-python log-sentinel/evaluation/generate_dataset.py
-python log-sentinel/evaluation/evaluate.py
-```
-
-Outputs:
-- `log-sentinel/evaluation/dataset.jsonl`
-- `log-sentinel/evaluation/report.json`
-
-Reported metrics include precision, recall, F1, latency, throughput, memory usage, and per-attack-type recall.
-
-## Open Source Readiness
-- License: MIT (`LICENSE`)
-- Contribution guide: `CONTRIBUTING.md`
-- Code of conduct: `CODE_OF_CONDUCT.md`
-- Security policy: `SECURITY.md`
-- Community templates: `.github/ISSUE_TEMPLATE/` and `.github/pull_request_template.md`
-- CI checks: `.github/workflows/ci.yml`
-
-## Presentation Docs
-- Architecture overview: `docs/ARCHITECTURE.md`
-- 2-minute demo flow: `docs/DEMO_SCRIPT.md`
+For implementation details, see the [architecture notes](docs/ARCHITECTURE.md) and [demo walkthrough](docs/DEMO_SCRIPT.md).

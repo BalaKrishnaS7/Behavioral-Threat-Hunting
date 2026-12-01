@@ -1,118 +1,54 @@
-# Log Sentinel Architecture
+# Log Sentinel architecture
 
-## System Overview
-Log Sentinel is a real-time web threat hunting pipeline with four major stages:
-1. Log ingestion and parsing
-2. Signature and behavioral detection
-3. Alert persistence and API serving
-4. Visual analytics and incident correlation
+## From request to alert
 
-## Architecture Diagram
 ```mermaid
 flowchart LR
-  T[Demo Simulator / Real Traffic] --> A[Access Log Source\nNginx-style log lines]
-  A --> B[Sentinel Engine\nparsing + normalization]
-  B --> C[Signature Detection\nSQLi/XSS/Traversal/CMDi/Scanner]
-  B --> D[Behavioral Detection\nbaseline + anomalies]
-  C --> E[Alert Enrichment\nscore + reasons + severity]
-  D --> E
-  E --> F[data/alerts.log\nappend-only evidence]
-
-  F --> G[Dashboard API Server\nthreaded parse + cache + incidents]
-  G --> H[/api/alerts]
-  G --> I[/api/stats]
-  G --> J[/api/incidents]
-  G --> K[/api/prometheus/query-range]
-  G --> L[/api/grafana/embed-preview]
-
-  subgraph Portal Workflow
-    M[Portal API\nFastAPI + Postgres + Redis]
-    N[Portal UI\nNext.js analyst workspace]
-  end
-
-  H --> M
-  I --> M
-  J --> M
-  K --> M
-  L --> M
-  M --> N
-
-  subgraph Observability Workflow
-    O[Prometheus]
-    P[Grafana]
-  end
-
-  G --> O
-  O --> P
-  P --> N
+    N[Nginx access.log] --> R[Read-only file tailer]
+    R --> D[Python detector]
+    D --> J[JSON alert log]
+    D --> T[Legacy text alert log]
+    J --> I[Python incident summaries]
+    T --> H[Legacy dashboard and portal]
+    D --> M[Internal metrics endpoint]
+    M --> P[Prometheus]
+    P --> G[Grafana]
+    J --> A[Alloy]
+    N --> A
+    A --> L[Loki]
+    L --> G
 ```
 
-## Core Components
+In the root Compose stack, Nginx writes its actual combined access log to the `nginx_logs` volume. Sentinel mounts it read-only. In the full profile the HTTP generator sends requests to Nginx. The offline simulator writes a separate fixture file. This separation makes a live demo exercise the same ingestion path as real traffic.
 
-### Sentinel Engine
-- File: `log-sentinel/sentinel.py`
-- Responsibilities:
-  - Parse Nginx-style lines (combined + fallback format)
-  - Normalize and decode paths for robust matching
-  - Run signature rules from `rules/*.txt`
-  - Run behavioral anomaly checks per IP
-  - Compute risk score and severity
-  - Emit explainable alerts with reason codes
-  - Suppress duplicate alerts in a configurable window
+## Detection and correlation
 
-### Rule Pack
-- Files: `log-sentinel/rules/*.txt`
-- Attack categories:
-  - SQL Injection
-  - Cross-Site Scripting
-  - Path Traversal
-  - Command Injection
-  - Scanner User-Agents
+`log-sentinel/sentinel.py` is the entry point for the CLI and the existing evaluation harness. Its `process_line` method connects the following modules in `sentinel_core/`.
 
-### Alert Store
-- File: `log-sentinel/data/alerts.log`
-- Role:
-  - Durable, chronological security evidence
-  - Source-of-truth for dashboard API
+| Module | Responsibility and reason |
+| --- | --- |
+| `config.py` | Loads YAML and preserves existing defaults and threshold validation. |
+| `ingestion.py` | Waits for the input, reads complete lines, and follows a replacement or observed truncation. The detector never creates or truncates Nginx's log. |
+| `parsing.py`, `signatures.py` | Parse combined/common records, normalize paths, and match the five existing rule files in their original order. |
+| `detection.py`, `scoring.py` | Maintain the per-IP history, moving baseline, rate and 404 windows, new-endpoint and user-agent checks. Assign risk scores and reason codes before applying severity and duplicate filters. |
+| `alerts.py` | Writes one UTF-8 JSON object per emitted alert to `data/alerts.jsonl`. The record includes an emission ID, UTC emission timestamp, legacy local time, type, score, severity, reasons, source IP, and available detector evidence. Also writes the existing text format so historical logs and the dashboard remain usable. |
+| `incidents.py` | Shares one correlation function between the legacy dashboard and an offline JSON reader. It sorts alerts by time per IP and joins successive alerts up to ten minutes apart. Summaries preserve the incident ID, start/end, count, types, maximum score, severity, and first four distinct reasons. |
+| `metrics.py` | Serves process-local Prometheus counters using the Python standard library. The HTTP handler reads counters without opening logs or running detection. |
 
-### Dashboard API
-- File: `log-sentinel/Dashboard-server.py`
-- Endpoints:
-  - `/api/alerts` recent enriched alerts
-  - `/api/stats` aggregate counts, score metrics, anomaly totals
-  - `/api/incidents` correlated incident groups by IP and time window
-  - `/api/prometheus/metrics` discover Prometheus metric names for custom charting
-  - `/api/prometheus/query-range` query time-series by metric + dimension + range + step
-  - `/api/grafana/embed-preview` build safe Grafana embed URLs for dashboard/panel previews
+Run `python -m sentinel_core.incidents data/alerts.jsonl` from `log-sentinel/` for incident summaries. Run the existing evaluation scripts there to score the same labeled dataset before and after changes. Evaluation instantiates the detector without starting the HTTP server or tailer.
 
-### Dashboard UI
-- File: `log-sentinel/dashboard.html`
-- Views:
-  - Live feed
-  - Type breakdown
-  - Top attacking IPs
-  - Timeline
-  - Correlated incidents
+## Input, restart and metrics
 
-### Evaluation Harness
-- Folder: `log-sentinel/evaluation/`
-- Purpose:
-  - Reproducible benchmark dataset
-  - Precision/recall/F1 and performance metrics
+Compose sets `LOG_FILE=/var/log/nginx/access.log` and persists `SENTINEL_CHECKPOINT` in the writable data directory. The first run reads the existing file from its beginning. A restart resumes at the saved byte offset for the same file. The engine saves the offset after processing a complete line. A crash between output and checkpoint can replay that line, and logs rotated away during downtime require an archive replay. Behavioral history and metrics restart with the process. The two alert outputs are separate file appends.
 
-## Differentiators (Final-Year Unique Factors)
-- Behavioral + signature hybrid detection
-- Explainable alerts (human-readable reason trail)
-- Incident correlation from low-level alerts
-- Open-source rule ecosystem and governance
-- Reproducible evaluation artifacts for academic validation
+For local fixture use, the default config tails `data/test_access.log` from its end when present. On Linux bind mounts, set `SENTINEL_UID` and `SENTINEL_GID` to the owner of `log-sentinel/data/` if the default 1000:1000 lacks write access.
 
-## Data Flow Summary
-1. New log line arrives.
-2. Sentinel parses and normalizes it.
-3. Signature and behavioral detectors run.
-4. Alert is scored, reasoned, deduplicated, and logged.
-5. Dashboard server parses alert log, computes stats/incidents, and exposes Grafana helper APIs.
-6. Portal API consumes dashboard endpoints and persists workspace/dashboard metadata in Postgres/Redis.
-7. Portal UI renders customizable analyst views with embedded Sentinel and Grafana context.
-8. Prometheus scrapes metrics, Grafana visualizes trends, and embeds are surfaced inside Portal UI.
+Prometheus scrapes `sentinel:9108/metrics` inside Compose. The local Python CLI binds `127.0.0.1:9108`. The counters cover nonblank, noncomment input lines, parse failures, suppressed duplicates, and emitted alerts by category and severity. IPs, paths, and user agents stay in evidence records to keep metric labels bounded.
+
+## SOC dashboard
+
+The default Compose stack opens Grafana as the analyst workspace. Alloy reads the Nginx access file and Sentinel JSON alerts from read-only mounts, persists its file positions, and ships both streams to Loki. Alert timestamps use UTC emission time. The only application index labels are job and severity. Dashboard queries extract IP, incident ID, type, score and reasons from JSON at query time. Incident IDs follow the ten-minute gap rule and the engine reconstructs the current per-IP sequence from its alert file on startup.
+
+The request count includes Nginx records collected in the selected interval. Alert counts, distribution, incident rankings and log views use the severity filter. Monitoring panels describe the whole engine. Detection latency measures parsing and detection on parsed requests, CPU uses process CPU time, and Linux resident memory comes from procfs. Service health measures Prometheus scrape success. Grafana refreshes every five seconds.
+
+The detector retains the 4,096 most recently seen source IPs, 128 paths and 128 user agents per source, and 10,000 duplicate fingerprints. Evicted sources relearn their baseline. Incident numbering still retains one entry per source with emitted alerts. Startup rebuilds it by streaming existing JSON alerts at the first emission. Invalid historical records are counted and reported.

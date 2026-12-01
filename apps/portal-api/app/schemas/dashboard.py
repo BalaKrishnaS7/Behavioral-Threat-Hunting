@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
+from typing import Optional, Dict, Any
 
 class DashboardCreate(BaseModel):
     title: str
@@ -16,8 +16,4 @@ class DashboardRead(DashboardCreate):
         from_attributes = True
 
 class LayoutUpdate(BaseModel):
-    layout_json: Dict[str, Any]
-
-class LayoutRead(BaseModel):
-    page_name: str
     layout_json: Dict[str, Any]

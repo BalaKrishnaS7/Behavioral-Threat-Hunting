@@ -1,7 +1,9 @@
 import os
 import random
 import time
-import requests
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 TARGET_URL = os.getenv("TARGET_URL", "http://demo-webapp")
 INTERVAL_SEC = float(os.getenv("INTERVAL_SEC", "1.0"))
@@ -33,12 +35,15 @@ USER_AGENTS = [
 ]
 
 def hit(path: str) -> None:
-    url = f"{TARGET_URL}{path}"
+    url = TARGET_URL + quote(path, safe="/?=&%+")
     headers = {"User-Agent": random.choice(USER_AGENTS)}
     try:
-        response = requests.get(url, headers=headers, timeout=3)
-        print(f"[GENERATOR] {response.status_code} {url}")
-    except Exception as exc:
+        with urlopen(Request(url, headers=headers), timeout=3) as response:
+            print(f"[GENERATOR] {response.status} {url}")
+    except HTTPError as exc:
+        print(f"[GENERATOR] {exc.code} {url}")
+        exc.close()
+    except (URLError, OSError) as exc:
         print(f"[GENERATOR] request failed for {url}: {exc}")
 
 def main() -> None:

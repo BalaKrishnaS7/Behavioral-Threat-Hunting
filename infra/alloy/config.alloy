@@ -1,0 +1,40 @@
+loki.source.file "alerts" {
+  targets    = [{__path__ = "/var/log/sentinel/alerts.jsonl", job = "sentinel"}]
+  forward_to = [loki.process.alerts.receiver]
+}
+
+loki.process "alerts" {
+  stage.json {
+    expressions = { severity = "severity", timestamp = "timestamp" }
+  }
+  stage.timestamp {
+    source = "timestamp"
+    format = "RFC3339Nano"
+  }
+  stage.labels {
+    values = { severity = "" }
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.source.file "access" {
+  targets    = [{__path__ = "/var/log/nginx/access.log", job = "nginx"}]
+  forward_to = [loki.process.access.receiver]
+}
+
+loki.process "access" {
+  stage.regex {
+    expression = `^[^[]*\[(?P<request_time>[^\]]+)\]`
+  }
+  stage.timestamp {
+    source = "request_time"
+    format = "02/Jan/2006:15:04:05 -0700"
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

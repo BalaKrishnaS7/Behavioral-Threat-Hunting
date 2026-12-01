@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.integrations.grafana import build_embed_url
-from app.schemas.dashboard import DashboardCreate, DashboardRead, LayoutRead, LayoutUpdate
+from app.schemas.dashboard import DashboardCreate, DashboardRead, LayoutUpdate
 from app.services.dashboard_service import (
     create_dashboard,
     delete_dashboard,

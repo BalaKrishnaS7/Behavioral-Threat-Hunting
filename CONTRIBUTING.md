@@ -3,29 +3,17 @@
 Thanks for your interest in improving Behavioral Threat Hunting.
 
 ## Development Setup
-1. Create and activate a Python virtual environment.
-2. Install dependencies:
-   - `pip install -r log-sentinel/requirements.txt`
-   - `pip install -r apps/portal-api/requirements.txt`
-3. (Optional for Portal UI local dev) install Node dependencies:
-   - `cd apps/portal-ui && npm install`
-   - `cd ../..`
-4. Run locally (Python):
-   - `python log-sentinel/sentinel.py`
-   - `python log-sentinel/Dashboard-server.py`
+Create a virtual environment and run `python -m pip install -r log-sentinel/requirements.txt` from the root. Run the checks in the README. For local Python development, start `python sentinel.py` from `log-sentinel/`. Run `docker compose up --build -d` from the root for the SOC demo.
 
-Optional (Docker one-command):
-- Windows PowerShell: `./run-stack.ps1 -Profile full -Action up`
-- Windows CMD: `run-stack.bat full up`
-- Linux/macOS: `./run-stack.sh full up`
+Install portal Python or Node dependencies only when maintaining those compatibility components.
 
 ## Contribution Scope
 - Detection rules in `log-sentinel/rules/`
 - Detection engine in `log-sentinel/sentinel.py`
-- Dashboard API and UI in `log-sentinel/Dashboard-server.py` and `log-sentinel/dashboard.html`
+- Legacy alert API in `log-sentinel/Dashboard-server.py` and SOC panels in `infra/grafana/dashboards/`
 - Portal API in `apps/portal-api/`
 - Portal UI in `apps/portal-ui/`
-- Documentation in `README.md` and `PHASED_IMPROVEMENT_PLAN.md`
+- Documentation in `README.md` and `docs/ARCHITECTURE.md`
 
 ## Rule Contribution Requirements
 - Keep regex focused and explain intended attack pattern.
