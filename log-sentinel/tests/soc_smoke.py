@@ -42,9 +42,10 @@ def main():
             dashboard = json.loads(get(GRAFANA + "/api/dashboards/uid/primary-security-overview"))["dashboard"]
             get(NGINX)
             break
-        except (HTTPError, URLError):
+        except (URLError, ConnectionError, TimeoutError) as exc:
             if time.monotonic() >= deadline:
                 raise
+            print(f"Waiting for Grafana and Nginx: {exc}", flush=True)
             time.sleep(2)
     while True:
         get(NGINX + "/?probe=" + marker, "Nikto-" + marker)
