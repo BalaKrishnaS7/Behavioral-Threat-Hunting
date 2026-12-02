@@ -41,6 +41,10 @@ def evaluate(dataset_path=DATASET_FILE):
 
     type_truth = []
     type_pred = []
+    false_negatives = {
+        reason: {"count": 0, "by_attack_type": {}, "example": None}
+        for reason in ("parser_rejected", "parsed_without_alert")
+    }
 
     totals = Counter()
     latencies = []
@@ -79,6 +83,18 @@ def evaluate(dataset_path=DATASET_FILE):
                     type_pred.append(sorted(predicted_types)[0])
                 else:
                     type_pred.append(None)
+                    reason = "parser_rejected" if parsed is None else "parsed_without_alert"
+                    misses = false_negatives[reason]
+                    misses["count"] += 1
+                    by_type = misses["by_attack_type"]
+                    by_type[expected_type] = by_type.get(expected_type, 0) + 1
+                    if misses["example"] is None:
+                        misses["example"] = {
+                            "record_number": totals["records"],
+                            "id": record.get("id"),
+                            "expected_type": expected_type,
+                            "line": line,
+                        }
 
     elapsed = time.perf_counter() - start_all
     current_mem, peak_mem = tracemalloc.get_traced_memory()
@@ -114,6 +130,7 @@ def evaluate(dataset_path=DATASET_FILE):
             "benign_records": sum(1 for x in y_true_attack if not x),
         },
         "confusion_matrix": {"tp": tp, "tn": tn, "fp": fp, "fn": fn},
+        "false_negatives": false_negatives,
         "metrics": {
             "accuracy": round(accuracy, 4),
             "precision": round(precision, 4),
@@ -131,6 +148,8 @@ def evaluate(dataset_path=DATASET_FILE):
 
     print("Evaluation complete")
     print(json.dumps(results["metrics"], indent=2))
+    for reason, misses in false_negatives.items():
+        print(f"{reason}={misses['count']}")
     print(f"report_written={OUTPUT_REPORT}")
 
     return results

@@ -13,6 +13,7 @@ This folder provides a reproducible benchmark for final-year reporting.
 - Throughput (records/sec)
 - Peak memory usage (KB)
 - Recall by attack type
+- False negatives by cause and expected attack type. In `report.json`, `false_negatives.parser_rejected` counts labeled attacks that the parser could not read. `false_negatives.parsed_without_alert` counts labeled attacks the detector evaluated and did not flag. Each group includes its first example in dataset order, with a one-based record number and the original log line. An empty group has a count of zero and a null example.
 
 ## Run
 From `log-sentinel`:
