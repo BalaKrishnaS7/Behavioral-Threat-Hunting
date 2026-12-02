@@ -1,5 +1,11 @@
+// Sentinel creates this file on its first alert, which can be after Alloy starts.
+local.file_match "alerts" {
+  path_targets = [{__path__ = "/var/log/sentinel/alerts.jsonl", job = "sentinel"}]
+  sync_period  = "5s"
+}
+
 loki.source.file "alerts" {
-  targets    = [{__path__ = "/var/log/sentinel/alerts.jsonl", job = "sentinel"}]
+  targets    = local.file_match.alerts.targets
   forward_to = [loki.process.alerts.receiver]
 }
 
